@@ -277,6 +277,17 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0;font-weight:750}
 .monthsw button{border:0;background:transparent;width:34px;height:34px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
 .monthsw button:hover{background:var(--surface-2)}
 .monthsw svg{width:18px;height:18px}
+.cari{position:relative;margin-bottom:12px}
+.cari svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:var(--ink-3);pointer-events:none}
+.cari input{width:100%;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:12px;padding:11px 44px 11px 40px;font:inherit;font-size:15px;min-height:46px}
+.cari input:focus{outline:2.5px solid var(--teal);outline-offset:1px;border-color:var(--teal)}
+.cari input::placeholder{color:var(--ink-3)}
+.cari input::-webkit-search-cancel-button{display:none}
+.cari .x{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;background:transparent;color:var(--ink-3);border-radius:9px;cursor:pointer;display:grid;place-items:center}
+.cari .x:hover{background:var(--line)}
+.cari .x svg{position:static;transform:none;width:16px;height:16px;color:inherit}
+.hasil-cari{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between;margin:0 2px 12px;font-size:13.5px;color:var(--ink-2)}
+.hasil-cari b{color:var(--ink)}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chip{border:1px solid var(--line-2);background:var(--surface);border-radius:99px;padding:7px 13px;font-size:13.5px;font-weight:650;cursor:pointer;white-space:nowrap;color:var(--ink-2)}
@@ -1253,7 +1264,7 @@ const IC = {
 };
 
 /* ---------- state ---------- */
-const S = { data: null, tg: [], ks: {}, today: null, bulan: null, kasBulan: null, fStatus: 'belumlunas', fKos: '', pin: store.get('kosPin') || '' };
+const S = { data: null, tg: [], ks: {}, today: null, bulan: null, kasBulan: null, fStatus: 'belumlunas', fKos: '', cari: '', pin: store.get('kosPin') || '' };
 
 /* ---------- API ---------- */
 const BATAS_TUNGGU = 40000; // 40 detik
@@ -1691,7 +1702,9 @@ function render() {
   const top = `<div class="topbar"><div class="brand"><img class="brand-mark" src="icon-192.png" alt="">${nm}</div>${tombolTema('tema-hp')}</div>`;
   const main = $('#main');
   const y = window.scrollY, same = main.dataset.r === location.hash;
+  const ae = document.activeElement, fokusCari = ae && ae.id === 'cariTagihan' ? [ae.selectionStart, ae.selectionEnd] : null;
   main.innerHTML = top + (views[r.page] || vBeranda)();
+  if (fokusCari) { const c = $('#cariTagihan'); if (c) { c.focus(); try { c.setSelectionRange(fokusCari[0], fokusCari[1]); } catch (e) {} } }
   main.dataset.r = location.hash;
   if (!same) window.scrollTo(0, 0); else window.scrollTo(0, y);
 }
@@ -1907,28 +1920,57 @@ function formProfil(kosId) {
 }
 
 /* ---------- TAGIHAN ---------- */
+/** cocokkan kata pencarian dengan nama penyewa, kamar, kos, nomor WA, bulan, status, dan jumlah */
+function cocokCari(t, q) {
+  const p = t.penyewa || {}, k = t.kamar || {};
+  const wa = String(p.wa || '').replace(/\D/g, '');
+  const no = String(k.nomor || '').toLowerCase().replace(/^0+(?=\d)/, '');
+  const hay = [p.nama, t.kos && t.kos.nama, wa, C.normalWa(p.wa), C.fmtPeriode(t.periode), t.periode,
+    t.status === 'lunas' ? 'lunas' : 'belum dibayar ' + t.status, String(t.nominal), C.rupiah(t.nominal)].join(' ').toLowerCase();
+  return q.toLowerCase().replace('belum lunas', 'belum').split(/\s+/).filter(w => w && w !== 'kamar' && w !== 'kmr').every(w => {
+    if (/^\d{1,3}$/.test(w)) return no === w.replace(/^0+(?=\d)/, '');      // angka pendek = nomor kamar
+    if (/^[\d.,]+$/.test(w)) return hay.includes(w) || hay.includes(w.replace(/[.,]/g, ''));
+    return hay.includes(w) || ('kamar ' + no).includes(w) || no === w;
+  });
+}
 function vTagihan() {
+  const q = S.cari.trim();
   let list = S.tg.filter(t => !S.fKos || t.kosId === S.fKos);
   const diBulan = list.filter(t => t.periode === S.bulan);
   const n = {
     semua: diBulan.length, belumlunas: diBulan.filter(t => t.status !== 'lunas').length,
     lunas: diBulan.filter(t => t.status === 'lunas').length, telat: list.filter(t => t.status === 'telat').length
   };
-  if (S.fStatus === 'telat') list = list.filter(t => t.status === 'telat');
-  else {
-    list = diBulan;
-    if (S.fStatus === 'belumlunas') list = list.filter(t => t.status !== 'lunas');
-    if (S.fStatus === 'lunas') list = list.filter(t => t.status === 'lunas');
+  if (q) {
+    // mencari: semua bulan dan semua status
+    list = list.filter(t => cocokCari(t, q));
+    list.sort((a, b) => b.periode.localeCompare(a.periode) || (a.status === 'lunas') - (b.status === 'lunas') || String((a.kamar || {}).nomor).localeCompare(String((b.kamar || {}).nomor), undefined, { numeric: true }));
+  } else {
+    if (S.fStatus === 'telat') list = list.filter(t => t.status === 'telat');
+    else {
+      list = diBulan;
+      if (S.fStatus === 'belumlunas') list = list.filter(t => t.status !== 'lunas');
+      if (S.fStatus === 'lunas') list = list.filter(t => t.status === 'lunas');
+    }
+    list.sort((a, b) => (a.status === 'lunas') - (b.status === 'lunas') || a.jatuhTempo.localeCompare(b.jatuhTempo));
   }
-  list.sort((a, b) => (a.status === 'lunas') - (b.status === 'lunas') || a.jatuhTempo.localeCompare(b.jatuhTempo));
   const tot = diBulan.reduce((a, t) => a + t.nominal, 0), msk = diBulan.reduce((a, t) => a + Math.min(t.dibayar, t.nominal), 0);
   const chip = (k, l) => `<button class="chip ${S.fStatus === k ? 'on' : ''}" data-act="fStatus" data-v="${k}">${l}<small>${n[k]}</small></button>`;
+  const kotakCari = `<div class="cari" role="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="cariTagihan" type="search" value="${esc(S.cari)}" placeholder="Cari nama, kamar, kos, atau nomor WA" aria-label="Cari tagihan" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    ${S.cari ? `<button type="button" class="x" data-act="cariHapus" aria-label="Hapus pencarian"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>` : ''}</div>`;
+  const sisa = list.reduce((a, t) => a + Math.max(0, t.nominal - t.dibayar), 0);
+  const kosong = q
+    ? `<div class="empty"><b>Tidak ditemukan</b>Tidak ada tagihan untuk "${esc(q)}". Coba nama penyewa, nomor kamar, nama kos, atau nomor WA.</div>`
+    : `<div class="empty"><b>Tidak ada tagihan di sini</b>${S.fStatus === 'telat' ? 'Semua penyewa membayar tepat waktu.' : 'Coba pilih bulan atau filter lain.'}</div>`;
   return `<div class="pagehead"><div><h1>Tagihan</h1><p class="muted">Tagihan dibuat otomatis tiap bulan sesuai tanggal bayar penyewa.</p></div></div>
-  <div class="toolbar">${S.fStatus === 'telat' ? '' : monthSw('tagihan', S.bulan)}
+  ${kotakCari}
+  <div class="toolbar">${S.fStatus === 'telat' || q ? '' : monthSw('tagihan', S.bulan)}
     <select class="select" data-change="fKos" aria-label="Pilih kos"><option value="">Semua kos</option>${S.data.kos.map(k => `<option value="${k.id}" ${S.fKos === k.id ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select></div>
-  <div class="chips" style="margin-bottom:14px">${chip('belumlunas', 'Belum lunas')}${chip('telat', 'Telat (semua bulan)')}${chip('lunas', 'Lunas')}${chip('semua', 'Semua')}</div>
-  ${S.fStatus === 'telat' ? '' : `<div class="panel totals"><div><span>Total tagihan</span><b>${C.rupiahSingkat(tot)}</b></div><div><span>Sudah masuk</span><b>${C.rupiahSingkat(msk)}</b></div><div><span>Belum masuk</span><b class="${tot - msk ? 'neg' : ''}">${C.rupiahSingkat(tot - msk)}</b></div></div>`}
-  <div class="list">${list.length ? list.map(t => rowTagihan(t)).join('') : `<div class="empty"><b>Tidak ada tagihan di sini</b>${S.fStatus === 'telat' ? 'Semua penyewa membayar tepat waktu.' : 'Coba pilih bulan atau filter lain.'}</div>`}</div>`;
+  ${q ? `<div class="hasil-cari" role="status"><span><b>${list.length}</b> tagihan ditemukan, semua bulan</span>${sisa ? `<span>Belum dibayar <b>${C.rupiahSingkat(sisa)}</b></span>` : ''}</div>`
+    : `<div class="chips" style="margin-bottom:14px">${chip('belumlunas', 'Belum lunas')}${chip('telat', 'Telat (semua bulan)')}${chip('lunas', 'Lunas')}${chip('semua', 'Semua')}</div>
+  ${S.fStatus === 'telat' ? '' : `<div class="panel totals"><div><span>Total tagihan</span><b>${C.rupiahSingkat(tot)}</b></div><div><span>Sudah masuk</span><b>${C.rupiahSingkat(msk)}</b></div><div><span>Belum masuk</span><b class="${tot - msk ? 'neg' : ''}">${C.rupiahSingkat(tot - msk)}</b></div></div>`}`}
+  <div class="list">${list.length ? list.map(t => rowTagihan(t)).join('') : kosong}</div>`;
 }
 
 /* ---------- KAS ---------- */
@@ -2432,6 +2474,7 @@ const ACT = {
     S[k] = C.addMonths(S[k], +d.d); render();
   },
   fStatus(d) { S.fStatus = d.v; render(); },
+  cariHapus() { S.cari = ''; render(); const c = $('#cariTagihan'); if (c) c.focus(); },
   fKamar(d) { S.fKamar = { id: d.id, v: d.v }; render(); },
   foto: d => openFoto(d.id),
   ubahProfil: d => formProfil(d.id),
@@ -2557,11 +2600,16 @@ document.addEventListener('change', e => {
   if (up && up.files && up.files.length) { const files = [...up.files]; up.value = ''; uploadFotos(up.dataset.upload, files); }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'cariTagihan') { S.cari = e.target.value; render(); return; }
   if (e.target.classList.contains('money')) {
     const el = e.target, before = el.value.length, pos = el.selectionStart;
     el.value = fmtAngka(angka(el.value));
     const p = Math.max(0, pos + el.value.length - before); el.setSelectionRange(p, p);
   }
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'cariTagihan' && e.key === 'Escape' && S.cari) { e.preventDefault(); S.cari = ''; render(); const c = $('#cariTagihan'); if (c) c.focus(); }
+  if (e.target.id === 'cariTagihan' && e.key === 'Enter') e.target.blur();
 });
 window.addEventListener('hashchange', () => { closeSheet(true); render(); });
 
